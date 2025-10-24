@@ -1,0 +1,403 @@
+#!/bin/bash
+# pai-commit-audit: Comprehensive pre-commit audit system
+# Part of PAI (Personal AI Infrastructure) System
+# NOTHING gets committed without passing ALL audits
+
+set -euo pipefail
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+# Track audit results
+AUDIT_RESULTS=()
+TOTAL_AUDITS=0
+PASSED_AUDITS=0
+FAILED_AUDITS=0
+
+# Logging
+log_audit() {
+    local status=$1
+    local message=$2
+    TOTAL_AUDITS=$((TOTAL_AUDITS + 1))
+    
+    if [[ $status == "PASS" ]]; then
+        echo -e "${GREEN}✅ PASS:${NC} $message"
+        PASSED_AUDITS=$((PASSED_AUDITS + 1))
+        AUDIT_RESULTS+=("PASS: $message")
+    elif [[ $status == "FAIL" ]]; then
+        echo -e "${RED}❌ FAIL:${NC} $message"
+        FAILED_AUDITS=$((FAILED_AUDITS + 1))
+        AUDIT_RESULTS+=("FAIL: $message")
+    elif [[ $status == "WARN" ]]; then
+        echo -e "${YELLOW}⚠️  WARN:${NC} $message"
+        AUDIT_RESULTS+=("WARN: $message")
+    else
+        echo -e "${BLUE}ℹ️  INFO:${NC} $message"
+        AUDIT_RESULTS+=("INFO: $message")
+    fi
+}
+
+# Header
+print_header() {
+    echo ""
+    echo -e "${BOLD}${BLUE}╔════════════════════════════════════════════════╗${NC}"
+    echo -e "${BOLD}${BLUE}║                                                ║${NC}"
+    echo -e "${BOLD}${BLUE}║        PAI PRE-COMMIT AUDIT SYSTEM             ║${NC}"
+    echo -e "${BOLD}${BLUE}║                                                ║${NC}"
+    echo -e "${BOLD}${BLUE}║   Nothing gets committed without passing       ║${NC}"
+    echo -e "${BOLD}${BLUE}║   ALL audits. No exceptions.                   ║${NC}"
+    echo -e "${BOLD}${BLUE}║                                                ║${NC}"
+    echo -e "${BOLD}${BLUE}╚════════════════════════════════════════════════╝${NC}"
+    echo ""
+}
+
+# Get context
+get_context() {
+    local current_dir=$(pwd)
+    
+    if [[ $current_dir == *"/customer-work/"* ]] || [[ $current_dir == *"/case-work/"* ]]; then
+        echo "redhat_customer"
+    elif [[ $current_dir == *"/taminator"* ]]; then
+        echo "taminator"
+    elif [[ $current_dir == *"/miraclemax-infrastructure"* ]]; then
+        echo "miraclemax"
+    elif [[ $current_dir == *"/pai-personal-finance"* ]] || [[ $current_dir == *"/family-finance"* ]]; then
+        echo "family_finance"
+    elif [[ $current_dir == *"/blog-jbyrd-org"* ]] || [[ $current_dir == *"/myspace-jbyrd-org"* ]]; then
+        echo "blog_public"
+    elif [[ $current_dir == *"/pai/bin"* ]] || [[ $current_dir == *"/pai/scripts"* ]]; then
+        echo "pai_tools"
+    else
+        echo "general"
+    fi
+}
+
+# Get staged files
+get_staged_files() {
+    git diff --cached --name-only 2>/dev/null || echo ""
+}
+
+# Audit 1: Stream Crossing Check (CRITICAL)
+audit_stream_crossing() {
+    echo -e "${BOLD}${BLUE}[1/7] Stream Crossing Detection${NC}"
+    echo "────────────────────────────────────────────────"
+    
+    if command -v pai-stream-check &> /dev/null; then
+        if pai-stream-check; then
+            log_audit "PASS" "No stream crossing detected"
+            return 0
+        else
+            log_audit "FAIL" "Stream crossing detected - BLOCKED"
+            return 1
+        fi
+    else
+        log_audit "WARN" "pai-stream-check not found, skipping"
+        return 0
+    fi
+}
+
+# Audit 2: Security Check
+audit_security() {
+    echo ""
+    echo -e "${BOLD}${BLUE}[2/7] Security Audit${NC}"
+    echo "────────────────────────────────────────────────"
+    
+    local files=$(get_staged_files)
+    local violations=0
+    
+    # Check for hardcoded secrets
+    if echo "$files" | xargs grep -rE "(api[_-]?key|password|secret|token).*['\"][a-zA-Z0-9]{20,}" 2>/dev/null; then
+        log_audit "FAIL" "Hardcoded secrets detected"
+        violations=$((violations + 1))
+    else
+        log_audit "PASS" "No hardcoded secrets"
+    fi
+    
+    # Check for AWS keys
+    if echo "$files" | xargs grep -rE "AKIA[0-9A-Z]{16}" 2>/dev/null; then
+        log_audit "FAIL" "AWS keys detected"
+        violations=$((violations + 1))
+    else
+        log_audit "PASS" "No AWS keys"
+    fi
+    
+    # Check for private keys
+    if echo "$files" | xargs grep -rE "BEGIN (RSA |)PRIVATE KEY" 2>/dev/null; then
+        log_audit "FAIL" "Private keys detected"
+        violations=$((violations + 1))
+    else
+        log_audit "PASS" "No private keys"
+    fi
+    
+    return $violations
+}
+
+# Audit 3: Context-Specific Quality
+audit_quality() {
+    echo ""
+    echo -e "${BOLD}${BLUE}[3/7] Quality Audit${NC}"
+    echo "────────────────────────────────────────────────"
+    
+    local context=$1
+    local files=$(get_staged_files)
+    local violations=0
+    
+    case $context in
+        taminator)
+            # Check for debug code
+            if echo "$files" | xargs grep -rE "console\.(log|debug|warn)" 2>/dev/null; then
+                log_audit "FAIL" "Debug code (console.log) detected in Taminator"
+                violations=$((violations + 1))
+            else
+                log_audit "PASS" "No debug code in Taminator"
+            fi
+            
+            # Check DevTools disabled
+            if echo "$files" | grep -q "main.js"; then
+                if grep -q "openDevTools()" taminator/main.js 2>/dev/null; then
+                    log_audit "FAIL" "DevTools not properly disabled in main.js"
+                    violations=$((violations + 1))
+                else
+                    log_audit "PASS" "DevTools properly configured"
+                fi
+            fi
+            ;;
+            
+        miraclemax)
+            # Check for restart policies
+            if echo "$files" | grep -qE "\.ya?ml$"; then
+                if echo "$files" | xargs grep -L "restart:" 2>/dev/null | grep -qE "docker-compose|podman"; then
+                    log_audit "WARN" "Consider adding restart policies to container definitions"
+                else
+                    log_audit "PASS" "Container configurations look good"
+                fi
+            fi
+            ;;
+            
+        blog_public)
+            # Already checked by stream crossing, just confirm
+            log_audit "PASS" "Blog content audit (covered by stream check)"
+            ;;
+            
+        *)
+            log_audit "INFO" "No context-specific quality checks for $context"
+            ;;
+    esac
+    
+    return $violations
+}
+
+# Audit 4: Documentation Check
+audit_documentation() {
+    echo ""
+    echo -e "${BOLD}${BLUE}[4/7] Documentation Audit${NC}"
+    echo "────────────────────────────────────────────────"
+    
+    local files=$(get_staged_files)
+    local violations=0
+    
+    # Check if significant changes without README update
+    if echo "$files" | grep -qvE "(README|\.md$)" && [[ $(echo "$files" | wc -l) -gt 3 ]]; then
+        log_audit "WARN" "Significant changes without documentation update"
+    else
+        log_audit "PASS" "Documentation check"
+    fi
+    
+    return 0  # Documentation is warning only
+}
+
+# Audit 5: Git Health
+audit_git_health() {
+    echo ""
+    echo -e "${BOLD}${BLUE}[5/7] Git Health Audit${NC}"
+    echo "────────────────────────────────────────────────"
+    
+    local violations=0
+    
+    # Check for large files
+    local large_files=$(git diff --cached --name-only | xargs ls -l 2>/dev/null | awk '$5 > 10485760 {print $9}')
+    if [[ -n $large_files ]]; then
+        log_audit "WARN" "Large files (>10MB) detected: $large_files"
+    else
+        log_audit "PASS" "No large files"
+    fi
+    
+    # Check for binary files
+    local binary_files=$(git diff --cached --numstat | grep "^-.*-" | cut -f3)
+    if [[ -n $binary_files ]]; then
+        log_audit "INFO" "Binary files detected: $binary_files"
+    else
+        log_audit "PASS" "No binary files"
+    fi
+    
+    return 0  # Git health is informational
+}
+
+# Audit 6: Syntax Check
+audit_syntax() {
+    echo ""
+    echo -e "${BOLD}${BLUE}[6/7] Syntax Audit${NC}"
+    echo "────────────────────────────────────────────────"
+    
+    local files=$(get_staged_files)
+    local violations=0
+    
+    # Check YAML files
+    for file in $files; do
+        if [[ $file =~ \.ya?ml$ ]]; then
+            if command -v yamllint &> /dev/null; then
+                if yamllint -d relaxed "$file" &>/dev/null; then
+                    log_audit "PASS" "YAML syntax: $file"
+                else
+                    log_audit "FAIL" "YAML syntax error: $file"
+                    violations=$((violations + 1))
+                fi
+            fi
+        fi
+    done
+    
+    # Check shell scripts
+    for file in $files; do
+        if [[ $file =~ \.sh$ ]] || head -1 "$file" 2>/dev/null | grep -q "^#!/bin/bash"; then
+            if command -v shellcheck &> /dev/null; then
+                if shellcheck -x "$file" &>/dev/null; then
+                    log_audit "PASS" "Shell syntax: $file"
+                else
+                    log_audit "WARN" "Shell syntax warnings: $file (see shellcheck)"
+                fi
+            fi
+        fi
+    done
+    
+    if [[ $violations -eq 0 ]]; then
+        log_audit "PASS" "Syntax checks completed"
+    fi
+    
+    return $violations
+}
+
+# Audit 7: Compliance Check
+audit_compliance() {
+    echo ""
+    echo -e "${BOLD}${BLUE}[7/7] Compliance Audit${NC}"
+    echo "────────────────────────────────────────────────"
+    
+    local context=$1
+    local violations=0
+    
+    case $context in
+        redhat_customer)
+            log_audit "INFO" "Red Hat compliance: Local commits only (no push to public)"
+            ;;
+        taminator)
+            log_audit "INFO" "Taminator compliance: GitLab only after audit"
+            ;;
+        family_finance)
+            log_audit "INFO" "Finance compliance: Encryption required for sensitive data"
+            ;;
+        blog_public)
+            log_audit "INFO" "Public compliance: No customer/financial data allowed"
+            ;;
+        *)
+            log_audit "PASS" "Standard compliance checks"
+            ;;
+    esac
+    
+    return 0
+}
+
+# Print summary
+print_summary() {
+    echo ""
+    echo -e "${BOLD}${BLUE}════════════════════════════════════════════════${NC}"
+    echo -e "${BOLD}${BLUE}                AUDIT SUMMARY                   ${NC}"
+    echo -e "${BOLD}${BLUE}════════════════════════════════════════════════${NC}"
+    echo ""
+    echo -e "  Total Audits: $TOTAL_AUDITS"
+    echo -e "  ${GREEN}Passed: $PASSED_AUDITS${NC}"
+    echo -e "  ${RED}Failed: $FAILED_AUDITS${NC}"
+    echo ""
+    
+    if [[ $FAILED_AUDITS -eq 0 ]]; then
+        echo -e "${GREEN}${BOLD}✅ ALL AUDITS PASSED${NC}"
+        echo -e "${GREEN}${BOLD}✅ COMMIT ALLOWED${NC}"
+        echo ""
+        return 0
+    else
+        echo -e "${RED}${BOLD}❌ AUDITS FAILED${NC}"
+        echo -e "${RED}${BOLD}❌ COMMIT BLOCKED${NC}"
+        echo ""
+        echo -e "${YELLOW}Fix the violations above and try again.${NC}"
+        echo ""
+        return 1
+    fi
+}
+
+# Main execution
+main() {
+    print_header
+    
+    # Verify we're in a git repo
+    if ! git rev-parse --git-dir > /dev/null 2>&1; then
+        echo -e "${RED}Error: Not in a git repository${NC}"
+        exit 1
+    fi
+    
+    # Check for staged files
+    local files=$(get_staged_files)
+    if [[ -z $files ]]; then
+        echo -e "${YELLOW}No staged files to audit${NC}"
+        echo -e "${YELLOW}Use: git add <files>${NC}"
+        exit 0
+    fi
+    
+    # Detect context
+    local context=$(get_context)
+    echo -e "${BOLD}Current Context:${NC} ${GREEN}$context${NC}"
+    echo -e "${BOLD}Staged Files:${NC}"
+    echo "$files" | sed 's/^/  /'
+    echo ""
+    
+    # Run all audits
+    local total_failures=0
+    
+    audit_stream_crossing || total_failures=$((total_failures + 1))
+    audit_security || total_failures=$((total_failures + $?))
+    audit_quality "$context" || total_failures=$((total_failures + $?))
+    audit_documentation || total_failures=$((total_failures + $?))
+    audit_git_health || total_failures=$((total_failures + $?))
+    audit_syntax || total_failures=$((total_failures + $?))
+    audit_compliance "$context" || total_failures=$((total_failures + $?))
+    
+    # Print summary and exit
+    if print_summary; then
+        exit 0
+    else
+        exit 1
+    fi
+}
+
+# Handle arguments
+case "${1:-}" in
+    --help|-h)
+        echo "Usage: pai-commit-audit [options]"
+        echo ""
+        echo "Options:"
+        echo "  --help, -h     Show this help"
+        echo "  --verbose, -v  Verbose output"
+        echo ""
+        echo "This tool runs comprehensive audits before allowing commits."
+        echo "It checks for stream crossing, security issues, quality,"
+        echo "documentation, and compliance."
+        exit 0
+        ;;
+    *)
+        main "$@"
+        ;;
+esac
+

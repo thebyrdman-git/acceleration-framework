@@ -1,0 +1,24 @@
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Test files
+test-*.md
+.test-*
+
+# Local configuration
+audit-rules/*.local.yml
+.env
+.env.local
+
+# Backup files
+*.backup
+*.bak
+
